@@ -1,0 +1,471 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
+
+import '../../config.dart';
+import '../../services/geo.dart';
+import '../../services/supa.dart';
+import '../../services/ubicacion.dart';
+import '../../widgets/comunes.dart';
+import '../../widgets/mapa.dart';
+import 'calificar_dialog.dart';
+
+const _estadosActivos = [
+  'buscando',
+  'asignado',
+  'sin_conductor',
+  'aceptado',
+  'llegue',
+  'en_curso',
+];
+
+/// Pantalla del pasajero: HU-04, 05, 07, 08, 09, 10 (y espera de HU-12).
+class PasajeroHome extends StatefulWidget {
+  const PasajeroHome({super.key, required this.perfil});
+  final Map<String, dynamic> perfil;
+
+  @override
+  State<PasajeroHome> createState() => _PasajeroHomeState();
+}
+
+class _PasajeroHomeState extends State<PasajeroHome> {
+  final _mapa = MapController();
+  LatLng? _origen;
+  LatLng? _destino;
+  bool _enviando = false;
+
+  // Viaje en curso
+  String? _viajeId;
+  Map<String, dynamic>? _viaje;
+  StreamSubscription? _subViaje;
+  StreamSubscription? _subConductor;
+  Timer? _poll;
+
+  // Contador de 20 s de la oferta actual (HU-12)
+  String? _ofertaActual;
+  Timer? _timerOferta;
+
+  // Conductor asignado (HU-07, HU-09)
+  String? _conductorCargado;
+  Map<String, dynamic>? _conductor; // placa, calificación, lat, lng
+  Map<String, dynamic>? _perfilConductor; // nombre, teléfono
+
+  String? _estadoAnterior;
+  bool _calificacionMostrada = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _iniciar();
+  }
+
+  @override
+  void dispose() {
+    _detenerSeguimiento();
+    super.dispose();
+  }
+
+  Future<void> _iniciar() async {
+    await _ubicar();
+    // ¿Quedó un viaje abierto? Lo retomamos.
+    final activo = await supa
+        .from('viajes')
+        .select('id')
+        .eq('pasajero_id', miId)
+        .inFilter('estado', _estadosActivos)
+        .order('creado_en', ascending: false)
+        .limit(1)
+        .maybeSingle();
+    if (activo != null) _seguirViaje(activo['id'] as String);
+  }
+
+  Future<void> _ubicar() async {
+    final p = await obtenerUbicacion(context);
+    if (p == null || !mounted) return;
+    setState(() => _origen = p);
+    _mapa.move(p, 16);
+  }
+
+  // ---------------- Solicitud (HU-04, HU-05) ----------------
+  Future<void> _confirmar() async {
+    if (_origen == null) {
+      await _ubicar();
+      if (_origen == null) return;
+    }
+    if (_destino == null) return;
+    setState(() => _enviando = true);
+    try {
+      final id = await supa.rpc('solicitar_viaje', params: {
+        'p_origen_lat': _origen!.latitude,
+        'p_origen_lng': _origen!.longitude,
+        'p_destino_lat': _destino!.latitude,
+        'p_destino_lng': _destino!.longitude,
+      });
+      _seguirViaje(id as String);
+    } catch (e) {
+      if (mounted) mostrarMensaje(context, mensajeError(e));
+    } finally {
+      if (mounted) setState(() => _enviando = false);
+    }
+  }
+
+  // ---------------- Seguimiento del viaje (HU-08) ----------------
+  void _seguirViaje(String id) {
+    _detenerSeguimiento();
+    _viajeId = id;
+    _calificacionMostrada = false;
+    _estadoAnterior = null;
+    // Realtime: cada cambio del viaje dispara una lectura.
+    _subViaje = supa
+        .from('viajes')
+        .stream(primaryKey: ['id'])
+        .eq('id', id)
+        .listen((_) => _refrescar(), onError: (_) {});
+    // Respaldo por si Realtime se corta: lectura cada 4 s.
+    _poll = Timer.periodic(const Duration(seconds: 4), (_) => _refrescar());
+    _refrescar();
+  }
+
+  void _detenerSeguimiento() {
+    _subViaje?.cancel();
+    _subConductor?.cancel();
+    _poll?.cancel();
+    _timerOferta?.cancel();
+    _subViaje = _subConductor = null;
+    _poll = _timerOferta = null;
+  }
+
+  Future<void> _refrescar() async {
+    final id = _viajeId;
+    if (id == null) return;
+    try {
+      final v =
+          await supa.from('viajes').select().eq('id', id).maybeSingle();
+      if (!mounted || v == null || id != _viajeId) return;
+      _alCambiarViaje(v);
+    } catch (_) {/* sin conexión: se reintenta en el siguiente ciclo */}
+  }
+
+  void _alCambiarViaje(Map<String, dynamic> v) {
+    final estado = v['estado'] as String;
+    setState(() => _viaje = v);
+
+    if (estado != _estadoAnterior) {
+      if (estado == 'llegue') {
+        HapticFeedback.heavyImpact();
+        SystemSound.play(SystemSoundType.alert);
+        mostrarMensaje(context, '¡Tu mototaxi llegó!');
+      } else if (estado == 'aceptado') {
+        HapticFeedback.mediumImpact();
+      }
+      _estadoAnterior = estado;
+    }
+
+    // Contador de 20 s: si el conductor no responde, pasa al siguiente.
+    if (estado == 'asignado') {
+      final oferta = '${v['conductor_id']}|${v['oferta_en']}';
+      if (oferta != _ofertaActual) {
+        _ofertaActual = oferta;
+        _programarTimeout(const Duration(seconds: kSegundosOferta));
+      }
+    } else {
+      _timerOferta?.cancel();
+      _ofertaActual = null;
+    }
+
+    // Datos y ubicación del conductor asignado
+    final cid = v['conductor_id'] as String?;
+    if (['aceptado', 'llegue', 'en_curso', 'finalizado'].contains(estado) &&
+        cid != null &&
+        cid != _conductorCargado) {
+      _cargarConductor(cid);
+    }
+
+    if (estado == 'finalizado') {
+      _poll?.cancel();
+      _subConductor?.cancel();
+      if (!_calificacionMostrada) {
+        _calificacionMostrada = true;
+        _calificar();
+      }
+    } else if (estado == 'cancelado') {
+      _terminar();
+    }
+  }
+
+  void _programarTimeout(Duration d) {
+    _timerOferta?.cancel();
+    _timerOferta = Timer(d, () async {
+      final id = _viajeId;
+      if (id == null || _viaje?['estado'] != 'asignado') return;
+      try {
+        final r = await supa.rpc('verificar_timeout', params: {'p_viaje': id});
+        // Si el reloj del servidor aún no llega a 20 s, vuelve a intentar.
+        if (r == 'asignado' && _ofertaActual != null) {
+          _refrescar();
+          _programarTimeout(const Duration(seconds: 3));
+        }
+      } catch (_) {}
+    });
+  }
+
+  Future<void> _cargarConductor(String cid) async {
+    _conductorCargado = cid;
+    _subConductor?.cancel();
+    try {
+      final datos = await Future.wait([
+        supa.from('perfiles').select('nombre, telefono').eq('id', cid).single(),
+        supa.from('conductores').select().eq('id', cid).single(),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _perfilConductor = datos[0];
+        _conductor = datos[1];
+      });
+    } catch (_) {
+      _conductorCargado = null; // se reintenta en el próximo refresco
+      return;
+    }
+    // HU-09: el marcador del mototaxi se mueve con Realtime.
+    _subConductor = supa
+        .from('conductores')
+        .stream(primaryKey: ['id'])
+        .eq('id', cid)
+        .listen((rows) {
+      if (rows.isNotEmpty && mounted) setState(() => _conductor = rows.first);
+    }, onError: (_) {});
+  }
+
+  Future<void> _cancelar() async {
+    final id = _viajeId;
+    if (id == null) return;
+    try {
+      await supa.rpc('cancelar_viaje', params: {'p_viaje': id});
+      _terminar();
+    } catch (e) {
+      if (mounted) mostrarMensaje(context, mensajeError(e));
+    }
+  }
+
+  Future<void> _reintentar() async {
+    try {
+      await supa.rpc('reintentar_busqueda', params: {'p_viaje': _viajeId});
+      _refrescar();
+    } catch (e) {
+      if (mounted) mostrarMensaje(context, mensajeError(e));
+    }
+  }
+
+  Future<void> _calificar() async {
+    final v = _viaje!;
+    await showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => CalificarDialog(
+        viajeId: v['id'] as String,
+        tarifa: (v['tarifa'] as num).toDouble(),
+        nombreConductor: _perfilConductor?['nombre'] as String? ?? 'tu conductor',
+      ),
+    );
+    _terminar();
+  }
+
+  void _terminar() {
+    _detenerSeguimiento();
+    if (!mounted) return;
+    setState(() {
+      _viajeId = null;
+      _viaje = null;
+      _destino = null;
+      _conductor = null;
+      _perfilConductor = null;
+      _conductorCargado = null;
+      _ofertaActual = null;
+    });
+  }
+
+  // ---------------- Interfaz ----------------
+  @override
+  Widget build(BuildContext context) {
+    final estado = _viaje?['estado'] as String?;
+    final v = _viaje;
+    final origen = v != null
+        ? LatLng((v['origen_lat'] as num).toDouble(),
+            (v['origen_lng'] as num).toDouble())
+        : _origen;
+    final destino = v != null
+        ? LatLng((v['destino_lat'] as num).toDouble(),
+            (v['destino_lng'] as num).toDouble())
+        : _destino;
+    LatLng? moto;
+    if (_conductor?['lat'] != null &&
+        ['aceptado', 'llegue', 'en_curso'].contains(estado)) {
+      moto = LatLng((_conductor!['lat'] as num).toDouble(),
+          (_conductor!['lng'] as num).toDouble());
+    }
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text('Hola, ${(widget.perfil['nombre'] as String).split(' ').first}'),
+        actions: [
+          IconButton(
+            tooltip: 'Cerrar sesión',
+            icon: const Icon(Icons.logout),
+            onPressed: _viajeId == null ? () => supa.auth.signOut() : null,
+          ),
+        ],
+      ),
+      body: Stack(
+        children: [
+          MapaBase(
+            controller: _mapa,
+            centro: _origen ?? const LatLng(kLatInicial, kLngInicial),
+            onTap: _viajeId == null ? (p) => setState(() => _destino = p) : null,
+            linea: origen != null && destino != null ? [origen, destino] : null,
+            marcadores: [
+              if (origen != null)
+                marcador(origen, Icons.person_pin_circle, Colors.green),
+              if (destino != null) marcador(destino, Icons.flag, Colors.red),
+              if (moto != null) marcadorMoto(moto),
+            ],
+          ),
+          Positioned(
+            right: 12,
+            top: 12,
+            child: FloatingActionButton.small(
+              heroTag: 'ubicar',
+              onPressed: _viajeId == null ? _ubicar : () {
+                if (moto != null) _mapa.move(moto, 16);
+              },
+              child: Icon(_viajeId == null ? Icons.my_location : Icons.two_wheeler),
+            ),
+          ),
+          Align(
+            alignment: Alignment.bottomCenter,
+            child: Panel(child: _panel(estado, origen, destino)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _panel(String? estado, LatLng? origen, LatLng? destino) {
+    switch (estado) {
+      case null:
+        if (_origen == null) {
+          return Column(mainAxisSize: MainAxisSize.min, children: [
+            const Text('Necesitamos tu ubicación para pedir un mototaxi.'),
+            const SizedBox(height: 8),
+            FilledButton.icon(
+                onPressed: _ubicar,
+                icon: const Icon(Icons.gps_fixed),
+                label: const Text('Usar mi ubicación')),
+          ]);
+        }
+        if (_destino == null) {
+          return const ListTile(
+            leading: Icon(Icons.touch_app),
+            title: Text('¿A dónde vas?'),
+            subtitle: Text('Toca el mapa para marcar tu destino'),
+          );
+        }
+        final km = distanciaViajeKm(_origen!, _destino!);
+        return Column(mainAxisSize: MainAxisSize.min, children: [
+          Row(children: [
+            const Icon(Icons.route),
+            const SizedBox(width: 8),
+            Text('${km.toStringAsFixed(2)} km aprox.'),
+            const Spacer(),
+            Text(soles(calcularTarifa(km)),
+                style: Theme.of(context).textTheme.headlineSmall),
+          ]),
+          const Align(
+              alignment: Alignment.centerLeft,
+              child: Text('Tarifa estimada · pago en efectivo, Yape o Plin',
+                  style: TextStyle(fontSize: 12))),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton(
+              onPressed: _enviando ? null : _confirmar,
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Text(_enviando ? 'Enviando…' : 'Confirmar MotoYa'),
+              ),
+            ),
+          ),
+        ]);
+      case 'buscando':
+      case 'asignado':
+        return Column(mainAxisSize: MainAxisSize.min, children: [
+          const ListTile(
+            leading: CircularProgressIndicator(),
+            title: Text('Buscando conductor…'),
+            subtitle: Text('Avisando al mototaxi más cercano'),
+          ),
+          TextButton(onPressed: _cancelar, child: const Text('Cancelar')),
+        ]);
+      case 'sin_conductor':
+        return Column(mainAxisSize: MainAxisSize.min, children: [
+          const ListTile(
+            leading: Icon(Icons.info_outline, color: Colors.orange),
+            title: Text('No hay conductores disponibles'),
+            subtitle: Text('Ningún mototaxi libre a menos de 2 km.'),
+          ),
+          Row(children: [
+            Expanded(
+                child: OutlinedButton(
+                    onPressed: _cancelar, child: const Text('Cancelar'))),
+            const SizedBox(width: 12),
+            Expanded(
+                child: FilledButton(
+                    onPressed: _reintentar, child: const Text('Reintentar'))),
+          ]),
+        ]);
+      case 'aceptado':
+      case 'llegue':
+      case 'en_curso':
+        final titulos = {
+          'aceptado': 'Tu mototaxi está en camino',
+          'llegue': '¡Tu mototaxi llegó! Sal a encontrarlo',
+          'en_curso': 'Viaje en curso',
+        };
+        return Column(mainAxisSize: MainAxisSize.min, children: [
+          Text(titulos[estado]!,
+              style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 4),
+          EstadosViaje(estado: estado),
+          const Divider(),
+          TarjetaPersona(
+            nombre: _perfilConductor?['nombre'] as String? ?? 'Cargando…',
+            telefono: _perfilConductor?['telefono'] as String?,
+            detalle:
+                'Placa ${_conductor?['placa'] ?? '-'} · ★ ${_promedio()}',
+          ),
+          Row(children: [
+            Text('A pagar: ${soles(_viaje!['tarifa'] as num)}'),
+            const Spacer(),
+            if (estado != 'en_curso')
+              TextButton(onPressed: _cancelar, child: const Text('Cancelar')),
+          ]),
+        ]);
+      case 'finalizado':
+        return Column(mainAxisSize: MainAxisSize.min, children: [
+          const Text('Viaje finalizado'),
+          Text('Paga ${soles(_viaje!['tarifa'] as num)} al conductor'),
+          FilledButton(onPressed: _calificar, child: const Text('Calificar')),
+        ]);
+      default:
+        return const SizedBox.shrink();
+    }
+  }
+
+  String _promedio() {
+    final n = (_conductor?['total_calificaciones'] as num?) ?? 0;
+    if (n == 0) return 'Nuevo';
+    return '${(_conductor!['calificacion_promedio'] as num).toStringAsFixed(1)} ($n)';
+  }
+}
