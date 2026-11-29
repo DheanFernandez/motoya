@@ -333,6 +333,11 @@ create policy calificaciones_select on public.calificaciones for select to authe
   using (pasajero_id = auth.uid() or conductor_id = auth.uid());
 -- rechazos: sin políticas = nadie lo lee desde la app (solo las funciones).
 
+-- Permisos de tablas (los proyectos nuevos de Supabase ya no los dan por defecto).
+-- La app solo LEE tablas (filtradas por RLS); todo cambio pasa por las funciones.
+grant usage on schema public to anon, authenticated;
+grant select on public.perfiles, public.conductores, public.viajes, public.calificaciones to authenticated;
+
 -- Permisos de las funciones
 revoke execute on all functions in schema public from public, anon;
 grant execute on function public.telefono_existe(text) to anon, authenticated;
@@ -368,3 +373,20 @@ select id, estado, tarifa, comision, distancia_km,
        creado_en
   from public.viajes;
 -- Ejemplo: select avg(seg_espera_llegada), count(*), sum(comision) from metricas_viajes where estado = 'finalizado';
+
+-- ---------- Reparar usuarios que ya existían ----------
+-- Si re-ejecutas el script, las cuentas de auth.users siguen ahí: se les recrea el perfil.
+insert into public.perfiles (id, rol, nombre, telefono)
+select u.id, coalesce(u.raw_user_meta_data->>'rol', 'pasajero'),
+       coalesce(u.raw_user_meta_data->>'nombre', ''),
+       coalesce(u.raw_user_meta_data->>'telefono', u.id::text)
+  from auth.users u
+ where not exists (select 1 from public.perfiles p where p.id = u.id)
+on conflict do nothing;
+insert into public.conductores (id, placa, n_autorizacion)
+select u.id, upper(coalesce(u.raw_user_meta_data->>'placa', 'SIN-PLACA')),
+       coalesce(u.raw_user_meta_data->>'n_autorizacion', '-')
+  from auth.users u
+ where u.raw_user_meta_data->>'rol' = 'conductor'
+   and not exists (select 1 from public.conductores c where c.id = u.id)
+on conflict do nothing;
