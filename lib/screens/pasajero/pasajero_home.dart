@@ -10,6 +10,7 @@ import '../../services/geo.dart';
 import '../../services/supa.dart';
 import '../../services/ubicacion.dart';
 import '../../widgets/comunes.dart';
+import '../historial_screen.dart';
 import '../../widgets/mapa.dart';
 import 'calificar_dialog.dart';
 
@@ -311,6 +312,14 @@ class _PasajeroHomeState extends State<PasajeroHome> {
       appBar: AppBar(
         title: Text('Hola, ${(widget.perfil['nombre'] as String).split(' ').first}'),
         actions: [
+          IconButton(
+            tooltip: 'Mis viajes',
+            icon: const Icon(Icons.history),
+            onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                    builder: (_) => const HistorialScreen(esConductor: false))),
+          ),
           IconButton(
             tooltip: 'Cerrar sesión',
             icon: const Icon(Icons.logout),

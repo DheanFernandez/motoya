@@ -10,6 +10,7 @@ import '../../services/geo.dart';
 import '../../services/supa.dart';
 import '../../services/ubicacion.dart';
 import '../../widgets/comunes.dart';
+import '../historial_screen.dart';
 import '../../widgets/mapa.dart';
 
 /// Pantalla del conductor: HU-03 (disponibilidad), HU-06 (aceptar/rechazar),
@@ -271,6 +272,14 @@ class _ConductorHomeState extends State<ConductorHome> {
       appBar: AppBar(
         title: Text('Conductor · ${_datos?['placa'] ?? ''}'),
         actions: [
+          IconButton(
+            tooltip: 'Mis viajes',
+            icon: const Icon(Icons.history),
+            onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                    builder: (_) => const HistorialScreen(esConductor: true))),
+          ),
           IconButton(
             tooltip: 'Cerrar sesión',
             icon: const Icon(Icons.logout),

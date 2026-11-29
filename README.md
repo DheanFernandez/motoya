@@ -2,7 +2,7 @@
 
 App de mototaxis a demanda para Huamanga. Una sola app Android en Flutter con dos roles (pasajero y conductor), Supabase como backend y OpenStreetMap como mapa.
 
-Incluye las 11 HU de prioridad Alta: HU-01 a HU-10 y HU-12.
+Incluye las 11 HU de prioridad Alta (HU-01 a HU-10 y HU-12) y el historial de viajes (HU-13), que se abre con el ícono de reloj arriba a la derecha.
 
 ## Guía rápida (unos 20 minutos)
 
@@ -79,6 +79,7 @@ lib/
   screens/registro_screen.dart HU-01, HU-02
   screens/pasajero/           HU-04, 05, 07, 08, 09, 10
   screens/conductor/          HU-03, 06, 08
+  screens/historial_screen.dart HU-13 (pasajero y conductor)
 supabase/motoya_schema.sql    tablas, asignación (HU-12), RLS y Realtime
 ```
 

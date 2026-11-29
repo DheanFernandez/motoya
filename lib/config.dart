@@ -2,9 +2,9 @@
 // 1) Pega aquí los datos de tu proyecto Supabase:
 //    Supabase > Project Settings > API (o "Data API" / "API Keys")
 //    NUNCA pongas aquí la clave "service_role".
-const String kSupabaseUrl = https://bfmcxuckgfaqafdlgrgi.supabase.co;
+const String kSupabaseUrl = 'https://bfmcxuckgfaqafdlgrgi.supabase.co';
 //    Sirve la "Publishable key" (sb_publishable_...) o la "anon key" (eyJ...).
-const String kSupabaseKey = sb_publishable_S8Ey_YjA0w7zaP484vez3A_CvMQesOR;
+const String kSupabaseKey = 'sb_publishable_S8Ey_YjA0w7zaP484vez3A_CvMQesOR';
 
 // 2) Tarifa (debe coincidir con calcular_tarifa() del script SQL)
 const double kTarifaBase = 2.00; // S/
