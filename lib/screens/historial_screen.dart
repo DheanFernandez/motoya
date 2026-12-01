@@ -22,9 +22,18 @@ class _HistorialScreenState extends State<HistorialScreen> {
         .from('viajes')
         .select()
         .eq(campo, miId)
-        .inFilter('estado', widget.esConductor ? ['finalizado'] : ['finalizado', 'cancelado'])
+        .inFilter('estado', widget.esConductor
+            ? ['finalizado']
+            : ['finalizado', 'cancelado', 'sin_conductor'])
         .order('creado_en', ascending: false)
         .limit(100);
+    // "Sin conductor" solo se muestra para viajes programados que ya pasaron
+    // (los normales siguen en pantalla para reintentar).
+    final limite = DateTime.now().subtract(const Duration(minutes: 30));
+    viajes.removeWhere((v) =>
+        v['estado'] == 'sin_conductor' &&
+        (v['programado_para'] == null ||
+            DateTime.parse(v['programado_para'] as String).isAfter(limite)));
     if (viajes.isEmpty) return [];
 
     // Nombre de la otra persona del viaje
@@ -149,7 +158,9 @@ class _HistorialScreenState extends State<HistorialScreen> {
 
   Widget _tarjeta(_Item i) {
     final v = i.viaje;
-    final cancelado = v['estado'] == 'cancelado';
+    final sinConductor = v['estado'] == 'sin_conductor';
+    final cancelado = v['estado'] == 'cancelado' || sinConductor;
+    final programado = v['programado_para'] != null;
     final fecha = DateTime.parse(v['creado_en'] as String).toLocal();
     final duracion = v['inicio_en'] != null && v['fin_en'] != null
         ? DateTime.parse(v['fin_en'] as String)
@@ -160,7 +171,9 @@ class _HistorialScreenState extends State<HistorialScreen> {
     final comentario = i.calificacion?['comentario'] as String?;
 
     final lineas = <String>[
-      _fecha(fecha),
+      programado
+          ? 'Programado: ${_fecha(DateTime.parse(v['programado_para'] as String).toLocal())}'
+          : _fecha(fecha),
       if (i.otro != null)
         widget.esConductor
             ? 'Pasajero: ${i.otro}'
@@ -175,11 +188,21 @@ class _HistorialScreenState extends State<HistorialScreen> {
       child: ListTile(
         leading: CircleAvatar(
           backgroundColor: cancelado ? Colors.grey.shade300 : Colors.amber,
-          child: Icon(cancelado ? Icons.close : Icons.two_wheeler,
+          child: Icon(
+              sinConductor
+                  ? Icons.event_busy
+                  : cancelado
+                      ? Icons.close
+                      : Icons.two_wheeler,
               color: Colors.black87),
         ),
         title: Row(children: [
-          Text(cancelado ? 'Cancelado' : soles(v['tarifa'] as num),
+          Text(
+              sinConductor
+                  ? 'Sin conductor'
+                  : cancelado
+                      ? 'Cancelado'
+                      : soles(v['tarifa'] as num),
               style: const TextStyle(fontWeight: FontWeight.bold)),
           const Spacer(),
           if (estrellas != null)

@@ -2,15 +2,18 @@
 
 App de mototaxis a demanda para Huamanga. Una sola app Android en Flutter con dos roles (pasajero y conductor), Supabase como backend y OpenStreetMap como mapa.
 
-Incluye las 11 HU de prioridad Alta (HU-01 a HU-10 y HU-12) y el historial de viajes (HU-13).
+Incluye las 11 HU de prioridad Alta (HU-01 a HU-10 y HU-12) el historial de viajes (HU-13) y el viaje programado (HU-18).
 
 **Menú lateral (ícono ☰ arriba a la izquierda), en pasajero y conductor:**
 - **Mi perfil:** foto (galería o cámara), nombre y, si eres conductor, placa. Celular y tipo de cuenta solo se ven.
 - **Historial de viajes** (HU-13).
+- **Viajes programados** (HU-18, solo pasajero): lista de viajes pendientes con opción de cancelar.
 - **Seguridad** (solo pasajero): contacto de emergencia con botón para llamar, y números de emergencia (105, 106, 116).
 - **Cerrar sesión** (desactivado mientras hay un viaje en curso).
 
 El pasajero ve la foto del conductor que lo recoge, y el conductor ve la del pasajero.
+
+**Viaje programado (HU-18):** al elegir el destino, el pasajero puede tocar **Programar** en vez de **Confirmar** y elegir día y hora (mínimo 15 minutos, máximo 7 días). 10 minutos antes, el servidor busca solo al conductor más cercano, aunque la app esté cerrada. Si no hay nadie, sigue intentando hasta 5 minutos después de la hora. Al abrir la app, el pasajero ve el viaje en curso.
 
 ## Guía rápida (unos 20 minutos)
 
@@ -23,7 +26,7 @@ El pasajero ve la foto del conductor que lo recoge, y el conductor ve la del pas
 2. Copia todo el contenido de [`supabase/motoya_schema.sql`](supabase/motoya_schema.sql), pégalo y pulsa **Run**. Debe decir *Success. No rows returned*.
    - Si Supabase avisa de "operaciones destructivas", confirma: el script borra y recrea solo las tablas de MotoYa. Se puede ejecutar de nuevo cuando quieras (borra los datos de prueba).
    - El script ya incluye el perfil, el contacto de emergencia y el bucket `avatares` para las fotos.
-   - **¿Ya tenías la base creada y no quieres borrar los datos?** Ejecuta solo los archivos de [`supabase/migraciones/`](supabase/migraciones/) en orden (`001_…`, `002_…`). Se pueden repetir sin problema.
+   - **¿Ya tenías la base creada y no quieres borrar los datos?** Ejecuta solo los archivos de [`supabase/migraciones/`](supabase/migraciones/) en orden (`001_…`, `002_…`, `003_…`). Se pueden repetir sin problema.
 
 ### 3. Desactivar la confirmación por correo
 **Authentication → Sign In / Providers → Email** y desactiva **Confirm email**. Guarda.
@@ -73,6 +76,8 @@ select avg(seg_hasta_aceptar), avg(seg_espera_llegada), count(*), sum(comision)
 - **Destino:** se elige tocando el mapa (sin buscador de direcciones).
 - **Login:** celular + contraseña (correo interno `celular@motoya.app`). El celular debe tener 9 dígitos y empezar con 9.
 - **Asignación (HU-12):** conductor disponible más cercano a menos de 2 km, que haya enviado su ubicación en los últimos 2 minutos, que no esté en otro viaje y que no haya rechazado esa solicitud. El contador de 20 s corre en la app del pasajero, y el servidor lo vuelve a comprobar.
+- **Reloj del servidor (pg_cron):** cada 15 s lanza los viajes programados, pasa al siguiente conductor si uno no responde en 25 s (aunque la app del pasajero esté cerrada) y reintenta los programados sin conductor. Revísalo con `select * from cron.job_run_details order by start_time desc limit 10;`.
+- **Viaje programado sin notificaciones push:** el pasajero ve el conductor asignado al abrir la app. El origen es donde está el pasajero al programar.
 - **Ubicación del conductor:** se envía cada 7 s mientras está disponible o en un viaje, con la app abierta (sin segundo plano).
 - **Cancelar:** se agregó un botón para cancelar la búsqueda (es de la HU-16, pero ayuda en la demo).
 - **Comisión:** 5 % de la tarifa, guardada en `viajes.comision` al finalizar. El pago es fuera de la app.
@@ -91,6 +96,7 @@ lib/
   screens/pasajero/           HU-04, 05, 07, 08, 09, 10
   screens/conductor/          HU-03, 06, 08
   screens/historial_screen.dart HU-13 (pasajero y conductor)
+  screens/pasajero/programar.dart HU-18 (elegir hora y viajes programados)
   screens/perfil_screen.dart  Mi perfil (datos y foto)
   screens/seguridad_screen.dart contacto de emergencia (pasajero)
 supabase/motoya_schema.sql    tablas, asignación (HU-12), RLS, Realtime, perfil y fotos
@@ -103,5 +109,6 @@ supabase/migraciones/         cambios para una base ya creada (sin borrar datos)
 - **"Email address is invalid":** cambia `kDominioCorreo` en `lib/config.dart` (por ejemplo a `motoya.com`).
 - **No llega la solicitud:** el conductor debe tener **Disponible** activo, el GPS encendido y estar a menos de 2 km.
 - **"No se pudo subir la foto":** falta ejecutar `supabase/migraciones/002_foto_perfil.sql` (crea el bucket `avatares`).
+- **"Could not find the function programar_viaje"** o **"extension pg_cron is not available":** falta ejecutar `supabase/migraciones/003_viaje_programado.sql`. Si pg_cron da error, actívalo en **Database → Extensions → pg_cron** y vuelve a ejecutarlo.
 - **"Could not find the function actualizar_perfil":** falta ejecutar `supabase/migraciones/001_perfil_contacto.sql`.
 - **El mapa sale gris:** revisa la conexión a internet del celular.

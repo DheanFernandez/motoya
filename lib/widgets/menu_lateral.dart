@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../screens/historial_screen.dart';
+import '../screens/pasajero/programar.dart';
 import '../screens/perfil_screen.dart';
 import '../screens/seguridad_screen.dart';
 import 'avatar.dart';
@@ -89,6 +90,12 @@ class MenuLateral extends StatelessWidget {
             onTap: () =>
                 _abrir(context, HistorialScreen(esConductor: _esConductor)),
           ),
+          if (!_esConductor)
+            ListTile(
+              leading: const Icon(Icons.event),
+              title: const Text('Viajes programados'),
+              onTap: () => _abrir(context, const ViajesProgramadosScreen()),
+            ),
           if (!_esConductor)
             ListTile(
               leading: const Icon(Icons.shield_outlined),
