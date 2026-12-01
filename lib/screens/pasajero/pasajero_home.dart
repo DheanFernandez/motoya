@@ -6,12 +6,15 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../../config.dart';
+import '../../lugares.dart';
+import '../../services/buscador.dart';
 import '../../services/geo.dart';
 import '../../services/supa.dart';
 import '../../services/ubicacion.dart';
 import '../../widgets/comunes.dart';
 import '../../widgets/mapa.dart';
 import '../../widgets/menu_lateral.dart';
+import 'buscar_destino.dart';
 import 'calificar_dialog.dart';
 
 const _estadosActivos = [
@@ -37,6 +40,7 @@ class _PasajeroHomeState extends State<PasajeroHome> {
   late Map<String, dynamic> _perfil = widget.perfil;
   LatLng? _origen;
   LatLng? _destino;
+  String? _destinoNombre; // null = punto tocado en el mapa
   bool _enviando = false;
 
   // Viaje en curso
@@ -96,6 +100,35 @@ class _PasajeroHomeState extends State<PasajeroHome> {
     if (p == null || !mounted) return;
     setState(() => _origen = p);
     _mapa.move(p, 16);
+  }
+
+  // ---------------- Destino: mapa, lugares frecuentes o búsqueda ----------------
+  void _fijarDestino(LatLng p, String? nombre) {
+    setState(() {
+      _destino = p;
+      _destinoNombre = nombre;
+    });
+    // Si eligió un lugar de la lista o de la búsqueda, mostramos el recorrido.
+    if (nombre != null) {
+      final o = _origen;
+      if (o == null) {
+        _mapa.move(p, 16);
+      } else {
+        _mapa.fitCamera(CameraFit.coordinates(
+          coordinates: [o, p],
+          padding: const EdgeInsets.fromLTRB(48, 90, 48, 300),
+          maxZoom: 17,
+        ));
+      }
+    }
+  }
+
+  Future<void> _abrirBusqueda() async {
+    final r = await Navigator.push<ResultadoBusqueda>(context,
+        MaterialPageRoute(builder: (_) => const BuscarDestinoScreen()));
+    if (r != null && mounted && _viajeId == null) {
+      _fijarDestino(r.punto, r.nombre);
+    }
   }
 
   // ---------------- Solicitud (HU-04, HU-05) ----------------
@@ -289,6 +322,7 @@ class _PasajeroHomeState extends State<PasajeroHome> {
       _viajeId = null;
       _viaje = null;
       _destino = null;
+      _destinoNombre = null;
       _conductor = null;
       _perfilConductor = null;
       _conductorCargado = null;
@@ -331,7 +365,7 @@ class _PasajeroHomeState extends State<PasajeroHome> {
           MapaBase(
             controller: _mapa,
             centro: _origen ?? const LatLng(kLatInicial, kLngInicial),
-            onTap: _viajeId == null ? (p) => setState(() => _destino = p) : null,
+            onTap: _viajeId == null ? (p) => _fijarDestino(p, null) : null,
             linea: origen != null && destino != null ? [origen, destino] : null,
             marcadores: [
               if (origen != null)
@@ -340,6 +374,13 @@ class _PasajeroHomeState extends State<PasajeroHome> {
               if (moto != null) marcadorMoto(moto),
             ],
           ),
+          if (_viajeId == null)
+            Positioned(
+              left: 12,
+              right: 68,
+              top: 12,
+              child: _BarraBusqueda(onTap: _abrirBusqueda),
+            ),
           Positioned(
             right: 12,
             top: 12,
@@ -360,6 +401,30 @@ class _PasajeroHomeState extends State<PasajeroHome> {
     );
   }
 
+  /// Franja deslizable con los lugares más visitados (lib/lugares.dart).
+  Widget _franjaLugares() {
+    return SizedBox(
+      height: 40,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: kLugaresFrecuentes.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 8),
+        itemBuilder: (_, i) {
+          final l = kLugaresFrecuentes[i];
+          final elegido = _destinoNombre == l.nombre && _destino == l.punto;
+          return ChoiceChip(
+            avatar: Icon(l.icono, size: 18),
+            label: Text(l.nombre),
+            selected: elegido,
+            showCheckmark: false,
+            visualDensity: VisualDensity.compact,
+            onSelected: (_) => _fijarDestino(l.punto, l.nombre),
+          );
+        },
+      ),
+    );
+  }
+
   Widget _panel(String? estado, LatLng? origen, LatLng? destino) {
     switch (estado) {
       case null:
@@ -374,14 +439,40 @@ class _PasajeroHomeState extends State<PasajeroHome> {
           ]);
         }
         if (_destino == null) {
-          return const ListTile(
-            leading: Icon(Icons.touch_app),
-            title: Text('¿A dónde vas?'),
-            subtitle: Text('Toca el mapa para marcar tu destino'),
-          );
+          return Column(mainAxisSize: MainAxisSize.min, children: [
+            const ListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              leading: Icon(Icons.touch_app),
+              title: Text('¿A dónde vas?'),
+              subtitle: Text('Elige un lugar, búscalo arriba o toca el mapa'),
+            ),
+            _franjaLugares(),
+          ]);
         }
         final km = distanciaViajeKm(_origen!, _destino!);
         return Column(mainAxisSize: MainAxisSize.min, children: [
+          _franjaLugares(),
+          const SizedBox(height: 8),
+          Row(children: [
+            const Icon(Icons.flag, color: Colors.red),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(_destinoNombre ?? 'Punto marcado en el mapa',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleMedium),
+            ),
+            IconButton(
+              tooltip: 'Quitar destino',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.close),
+              onPressed: () => setState(() {
+                _destino = null;
+                _destinoNombre = null;
+              }),
+            ),
+          ]),
           Row(children: [
             const Icon(Icons.route),
             const SizedBox(width: 8),
@@ -470,5 +561,35 @@ class _PasajeroHomeState extends State<PasajeroHome> {
       default:
         return const SizedBox.shrink();
     }
+  }
+}
+
+/// Barra "¿A dónde vas?" sobre el mapa; abre la pantalla de búsqueda.
+class _BarraBusqueda extends StatelessWidget {
+  const _BarraBusqueda({required this.onTap});
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      elevation: 4,
+      borderRadius: BorderRadius.circular(28),
+      color: Theme.of(context).colorScheme.surface,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(28),
+        onTap: onTap,
+        child: const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          child: Row(children: [
+            Icon(Icons.search),
+            SizedBox(width: 12),
+            Expanded(
+              child: Text('¿A dónde vas?',
+                  style: TextStyle(fontSize: 16, color: Colors.black54)),
+            ),
+          ]),
+        ),
+      ),
+    );
   }
 }
