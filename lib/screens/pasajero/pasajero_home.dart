@@ -9,6 +9,7 @@ import '../../config.dart';
 import '../../lugares.dart';
 import '../../services/buscador.dart';
 import '../../services/geo.dart';
+import '../../services/programacion.dart';
 import '../../services/supa.dart';
 import '../../services/ubicacion.dart';
 import '../../widgets/comunes.dart';
@@ -16,6 +17,7 @@ import '../../widgets/mapa.dart';
 import '../../widgets/menu_lateral.dart';
 import 'buscar_destino.dart';
 import 'calificar_dialog.dart';
+import 'programar.dart';
 
 const _estadosActivos = [
   'buscando',
@@ -35,7 +37,8 @@ class PasajeroHome extends StatefulWidget {
   State<PasajeroHome> createState() => _PasajeroHomeState();
 }
 
-class _PasajeroHomeState extends State<PasajeroHome> {
+class _PasajeroHomeState extends State<PasajeroHome>
+    with WidgetsBindingObserver {
   final _mapa = MapController();
   late Map<String, dynamic> _perfil = widget.perfil;
   LatLng? _origen;
@@ -62,30 +65,92 @@ class _PasajeroHomeState extends State<PasajeroHome> {
   String? _estadoAnterior;
   bool _calificacionMostrada = false;
 
+  // Viajes programados pendientes (HU-18)
+  List<Map<String, dynamic>> _programados = [];
+  Timer? _vigiaProgramados;
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _iniciar();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _vigiaProgramados?.cancel();
     _detenerSeguimiento();
     super.dispose();
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Al volver a la app: ¿empezó un viaje programado mientras no mirábamos?
+    if (state == AppLifecycleState.resumed && _viajeId == null) {
+      _buscarViajeActivo(avisar: true);
+      _cargarProgramados();
+    }
+  }
+
   Future<void> _iniciar() async {
+    _cargarProgramados();
     await _ubicar();
-    // ¿Quedó un viaje abierto? Lo retomamos.
-    final activo = await supa
-        .from('viajes')
-        .select('id')
-        .eq('pasajero_id', miId)
-        .inFilter('estado', _estadosActivos)
-        .order('creado_en', ascending: false)
-        .limit(1)
-        .maybeSingle();
-    if (activo != null) _seguirViaje(activo['id'] as String);
+    // ¿Quedó un viaje abierto (o empezó uno programado)? Lo retomamos.
+    await _buscarViajeActivo(avisar: true);
+    // Con la app abierta, el servidor lanza el viaje programado 10 min antes:
+    // revisamos cada 15 s cuando falta poco para que aparezca solo.
+    _vigiaProgramados = Timer.periodic(const Duration(seconds: 15), (_) {
+      if (_viajeId != null || _programados.isEmpty) return;
+      final proximo =
+          DateTime.parse(_programados.first['programado_para'] as String);
+      if (proximo.isBefore(
+          DateTime.now().add(kBusquedaAntes + const Duration(minutes: 1)))) {
+        _buscarViajeActivo(avisar: true);
+        _cargarProgramados();
+      }
+    });
+  }
+
+  Future<void> _buscarViajeActivo({bool avisar = false}) async {
+    try {
+      final filas = await supa
+          .from('viajes')
+          .select('id, estado, programado_para')
+          .eq('pasajero_id', miId)
+          .inFilter('estado', _estadosActivos)
+          .order('creado_en', ascending: false)
+          .limit(1);
+      if (!mounted || _viajeId != null || filas.isEmpty) return;
+      final v = filas.first;
+      final prog = v['programado_para'] as String?;
+      // Un programado que se quedó sin conductor hace rato ya no se retoma
+      // (queda en el historial).
+      if (prog != null &&
+          v['estado'] == 'sin_conductor' &&
+          DateTime.parse(prog)
+              .isBefore(DateTime.now().subtract(const Duration(minutes: 30)))) {
+        return;
+      }
+      if (avisar && prog != null) {
+        final hora = describirHora(DateTime.parse(prog), DateTime.now());
+        mostrarMensaje(context, 'Tu viaje programado de $hora ya empezó');
+      }
+      _seguirViaje(v['id'] as String);
+    } catch (_) {/* sin conexión: se reintenta luego */}
+  }
+
+  Future<void> _cargarProgramados() async {
+    try {
+      final r = await cargarProgramados();
+      if (mounted) setState(() => _programados = r);
+    } catch (_) {}
+  }
+
+  Future<void> _abrirProgramados() async {
+    await Navigator.push(context,
+        MaterialPageRoute(builder: (_) => const ViajesProgramadosScreen()));
+    _cargarProgramados();
   }
 
   Future<void> _recargarPerfil() async {
@@ -147,6 +212,39 @@ class _PasajeroHomeState extends State<PasajeroHome> {
         'p_destino_lng': _destino!.longitude,
       });
       _seguirViaje(id as String);
+    } catch (e) {
+      if (mounted) mostrarMensaje(context, mensajeError(e));
+    } finally {
+      if (mounted) setState(() => _enviando = false);
+    }
+  }
+
+  // ---------------- Viaje programado (HU-18) ----------------
+  Future<void> _programar() async {
+    if (_origen == null) {
+      await _ubicar();
+      if (_origen == null) return;
+    }
+    if (_destino == null || !mounted) return;
+    final hora = await elegirHoraProgramada(context);
+    if (hora == null || !mounted) return;
+    setState(() => _enviando = true);
+    try {
+      await supa.rpc('programar_viaje', params: {
+        'p_origen_lat': _origen!.latitude,
+        'p_origen_lng': _origen!.longitude,
+        'p_destino_lat': _destino!.latitude,
+        'p_destino_lng': _destino!.longitude,
+        'p_programado_para': hora.toUtc().toIso8601String(),
+      });
+      if (!mounted) return;
+      mostrarMensaje(context,
+          'Listo: viaje programado para ${describirHora(hora, DateTime.now())}');
+      setState(() {
+        _destino = null;
+        _destinoNombre = null;
+      });
+      _cargarProgramados();
     } catch (e) {
       if (mounted) mostrarMensaje(context, mensajeError(e));
     } finally {
@@ -328,6 +426,20 @@ class _PasajeroHomeState extends State<PasajeroHome> {
       _conductorCargado = null;
       _ofertaActual = null;
     });
+    _cargarProgramados();
+  }
+
+  /// Hora pedida si el viaje actual nació de un viaje programado.
+  DateTime? get _horaProgramada {
+    final p = _viaje?['programado_para'] as String?;
+    return p == null ? null : DateTime.parse(p);
+  }
+
+  /// El servidor reintenta un programado hasta 5 min después de la hora.
+  bool get _sigueBuscandoProgramado {
+    final h = _horaProgramada;
+    return h != null &&
+        DateTime.now().isBefore(h.add(const Duration(minutes: 5)));
   }
 
   // ---------------- Interfaz ----------------
@@ -356,7 +468,10 @@ class _PasajeroHomeState extends State<PasajeroHome> {
       ),
       drawer: MenuLateral(
         perfil: _perfil,
-        onVolver: _recargarPerfil,
+        onVolver: () {
+          _recargarPerfil();
+          _cargarProgramados();
+        },
         puedeCerrarSesion: _viajeId == null,
         onCerrarSesion: () => supa.auth.signOut(),
       ),
@@ -380,6 +495,15 @@ class _PasajeroHomeState extends State<PasajeroHome> {
               right: 68,
               top: 12,
               child: _BarraBusqueda(onTap: _abrirBusqueda),
+            ),
+          if (_viajeId == null && _programados.isNotEmpty)
+            Positioned(
+              left: 12,
+              top: 70,
+              child: _AvisoProgramados(
+                programados: _programados,
+                onTap: _abrirProgramados,
+              ),
             ),
           Positioned(
             right: 12,
@@ -486,33 +610,49 @@ class _PasajeroHomeState extends State<PasajeroHome> {
               child: Text('Tarifa estimada · pago en efectivo, Yape o Plin',
                   style: TextStyle(fontSize: 12))),
           const SizedBox(height: 12),
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton(
-              onPressed: _enviando ? null : _confirmar,
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Text(_enviando ? 'Enviando…' : 'Confirmar MotoYa'),
+          Row(children: [
+            OutlinedButton.icon(
+              onPressed: _enviando ? null : _programar,
+              icon: const Icon(Icons.schedule),
+              label: const Padding(
+                padding: EdgeInsets.symmetric(vertical: 12),
+                child: Text('Programar'),
               ),
             ),
-          ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: FilledButton(
+                onPressed: _enviando ? null : _confirmar,
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Text(_enviando ? 'Enviando…' : 'Confirmar MotoYa'),
+                ),
+              ),
+            ),
+          ]),
         ]);
       case 'buscando':
       case 'asignado':
+        final prog = _horaProgramada;
         return Column(mainAxisSize: MainAxisSize.min, children: [
-          const ListTile(
-            leading: CircularProgressIndicator(),
-            title: Text('Buscando conductor…'),
-            subtitle: Text('Avisando al mototaxi más cercano'),
+          ListTile(
+            leading: const CircularProgressIndicator(),
+            title: const Text('Buscando conductor…'),
+            subtitle: Text(prog == null
+                ? 'Avisando al mototaxi más cercano'
+                : 'Tu viaje programado de ${describirHora(prog, DateTime.now())}'),
           ),
           TextButton(onPressed: _cancelar, child: const Text('Cancelar')),
         ]);
       case 'sin_conductor':
         return Column(mainAxisSize: MainAxisSize.min, children: [
-          const ListTile(
-            leading: Icon(Icons.info_outline, color: Colors.orange),
-            title: Text('No hay conductores disponibles'),
-            subtitle: Text('Ningún mototaxi libre a menos de 2 km.'),
+          ListTile(
+            leading: const Icon(Icons.info_outline, color: Colors.orange),
+            title: const Text('No hay conductores disponibles'),
+            subtitle: Text(_sigueBuscandoProgramado
+                ? 'Seguimos buscando para tu viaje programado de '
+                    '${describirHora(_horaProgramada!, DateTime.now())}.'
+                : 'Ningún mototaxi libre a menos de 2 km.'),
           ),
           Row(children: [
             Expanded(
@@ -587,6 +727,39 @@ class _BarraBusqueda extends StatelessWidget {
               child: Text('¿A dónde vas?',
                   style: TextStyle(fontSize: 16, color: Colors.black54)),
             ),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// Aviso sobre el mapa: "Programado · hoy 16:00" (+N si hay más).
+class _AvisoProgramados extends StatelessWidget {
+  const _AvisoProgramados({required this.programados, required this.onTap});
+  final List<Map<String, dynamic>> programados;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final hora = describirHora(
+        DateTime.parse(programados.first['programado_para'] as String),
+        DateTime.now());
+    final mas = programados.length > 1 ? '  +${programados.length - 1}' : '';
+    return Material(
+      elevation: 3,
+      borderRadius: BorderRadius.circular(20),
+      color: Theme.of(context).colorScheme.primaryContainer,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            const Icon(Icons.event, size: 18),
+            const SizedBox(width: 6),
+            Text('Programado · $hora$mas',
+                style: const TextStyle(fontWeight: FontWeight.w600)),
           ]),
         ),
       ),
