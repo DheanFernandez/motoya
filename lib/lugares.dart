@@ -23,27 +23,21 @@ class Lugar {
 }
 
 const List<Lugar> kLugaresFrecuentes = [
-  Lugar('Plaza de Armas', -13.1588, -74.2239,
+  Lugar('Plaza de Armas', -13.160342725618843, -74.22606452411327,
       icono: Icons.account_balance, detalle: 'Parque Sucre'),
-  Lugar('Plazuela Bellido', -13.1605, -74.2262, icono: Icons.park),
-  Lugar('Mercado Vivanco', -13.1626, -74.2234,
-      icono: Icons.storefront, detalle: 'Mercado Andrés F. Vivanco'),
-  Lugar('Mercado 12 de Abril', -13.1548, -74.2228, icono: Icons.storefront),
-  Lugar('Plaza Vea', -13.1618, -74.2181, icono: Icons.shopping_cart),
-  Lugar('Terminal Sur', -13.1628, -74.2172,
+  Lugar('Plazuela Bellido', -13.154510, -74.224925, icono: Icons.park),
+  Lugar('Arco del Triunfo', -13.163193, -74.227105, icono: Icons.fort),
+  Lugar('Plaza Vea', -13.169920, -74.210548, icono: Icons.shopping_cart),
+  Lugar('Terminal Sur', -13.169377, -74.211026,
       icono: Icons.directions_bus, detalle: 'A una cuadra de Plaza Vea'),
-  Lugar('Real Plaza', -13.1555, -74.2207, icono: Icons.shopping_bag),
-  Lugar('UNSCH', -13.1478, -74.2165,
+  Lugar('UNSCH', -13.148713, -74.222794,
       icono: Icons.school, detalle: 'Ciudad Universitaria y módulos'),
-  Lugar('Hospital Regional', -13.1508, -74.2196,
+  Lugar('Hospital Regional', -13.163942, -74.199398,
       icono: Icons.local_hospital),
-  Lugar('Aeropuerto', -13.15417, -74.20417, icono: Icons.flight),
-  Lugar('Terminal Terrestre', -13.1430, -74.2238,
-      icono: Icons.directions_bus, detalle: 'Terrapuerto, salida a Lima'),
-  Lugar('Puente Nuevo', -13.1690, -74.2160, icono: Icons.water),
-  Lugar('Arco de Carmen Alto', -13.1738, -74.2262, icono: Icons.fort),
-  Lugar('Mirador de Acuchimay', -13.1700, -74.2206, icono: Icons.landscape),
-  Lugar('Barrio Santa Ana', -13.1660, -74.2290, icono: Icons.church),
+  Lugar('Aeropuerto', -13.153423, -74.206952, icono: Icons.flight),
+  Lugar('Terminal Terrestre', -13.134509, -74.229722,
+      icono: Icons.directions_bus, detalle: 'Terrapuerto'),
+  Lugar('Puente Nuevo', -13.163878, -74.223494, icono: Icons.water),
 ];
 
 // Zona de búsqueda: solo resultados dentro de Huamanga (Ayacucho, Carmen

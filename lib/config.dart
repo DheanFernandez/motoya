@@ -21,5 +21,5 @@ const int kSegundosUbicacion = 7; // cada cuánto envía su ubicación el conduc
 const String kDominioCorreo = 'motoya.app';
 
 // Centro de Huamanga (Plaza de Armas) si aún no hay GPS
-const double kLatInicial = -13.1588;
-const double kLngInicial = -74.2239;
+const double kLatInicial = -13.1603;
+const double kLngInicial = -74.2261;
