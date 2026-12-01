@@ -10,8 +10,8 @@ import '../../services/geo.dart';
 import '../../services/supa.dart';
 import '../../services/ubicacion.dart';
 import '../../widgets/comunes.dart';
-import '../historial_screen.dart';
 import '../../widgets/mapa.dart';
+import '../../widgets/menu_lateral.dart';
 import 'calificar_dialog.dart';
 
 const _estadosActivos = [
@@ -34,6 +34,7 @@ class PasajeroHome extends StatefulWidget {
 
 class _PasajeroHomeState extends State<PasajeroHome> {
   final _mapa = MapController();
+  late Map<String, dynamic> _perfil = widget.perfil;
   LatLng? _origen;
   LatLng? _destino;
   bool _enviando = false;
@@ -81,6 +82,13 @@ class _PasajeroHomeState extends State<PasajeroHome> {
         .limit(1)
         .maybeSingle();
     if (activo != null) _seguirViaje(activo['id'] as String);
+  }
+
+  Future<void> _recargarPerfil() async {
+    try {
+      final p = await cargarMiPerfil();
+      if (mounted) setState(() => _perfil = p);
+    } catch (_) {}
   }
 
   Future<void> _ubicar() async {
@@ -218,7 +226,7 @@ class _PasajeroHomeState extends State<PasajeroHome> {
     _subConductor?.cancel();
     try {
       final datos = await Future.wait([
-        supa.from('perfiles').select('nombre, telefono').eq('id', cid).single(),
+        supa.from('perfiles').select('nombre, telefono, foto_url').eq('id', cid).single(),
         supa.from('conductores').select().eq('id', cid).single(),
       ]);
       if (!mounted) return;
@@ -310,22 +318,13 @@ class _PasajeroHomeState extends State<PasajeroHome> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text('Hola, ${(widget.perfil['nombre'] as String).split(' ').first}'),
-        actions: [
-          IconButton(
-            tooltip: 'Mis viajes',
-            icon: const Icon(Icons.history),
-            onPressed: () => Navigator.push(
-                context,
-                MaterialPageRoute(
-                    builder: (_) => const HistorialScreen(esConductor: false))),
-          ),
-          IconButton(
-            tooltip: 'Cerrar sesión',
-            icon: const Icon(Icons.logout),
-            onPressed: _viajeId == null ? () => supa.auth.signOut() : null,
-          ),
-        ],
+        title: Text('Hola, ${(_perfil['nombre'] as String).split(' ').first}'),
+      ),
+      drawer: MenuLateral(
+        perfil: _perfil,
+        onVolver: _recargarPerfil,
+        puedeCerrarSesion: _viajeId == null,
+        onCerrarSesion: () => supa.auth.signOut(),
       ),
       body: Stack(
         children: [
@@ -451,8 +450,9 @@ class _PasajeroHomeState extends State<PasajeroHome> {
           TarjetaPersona(
             nombre: _perfilConductor?['nombre'] as String? ?? 'Cargando…',
             telefono: _perfilConductor?['telefono'] as String?,
+            fotoUrl: _perfilConductor?['foto_url'] as String?,
             detalle:
-                'Placa ${_conductor?['placa'] ?? '-'} · ★ ${_promedio()}',
+                'Placa ${_conductor?['placa'] ?? '-'} · ★ ${calificacion(_conductor)}',
           ),
           Row(children: [
             Text('A pagar: ${soles(_viaje!['tarifa'] as num)}'),
@@ -470,11 +470,5 @@ class _PasajeroHomeState extends State<PasajeroHome> {
       default:
         return const SizedBox.shrink();
     }
-  }
-
-  String _promedio() {
-    final n = (_conductor?['total_calificaciones'] as num?) ?? 0;
-    if (n == 0) return 'Nuevo';
-    return '${(_conductor!['calificacion_promedio'] as num).toStringAsFixed(1)} ($n)';
   }
 }

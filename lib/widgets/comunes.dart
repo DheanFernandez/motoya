@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'avatar.dart';
+
 void mostrarMensaje(BuildContext context, String texto) {
   ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(texto)));
 }
@@ -28,16 +30,21 @@ class Panel extends StatelessWidget {
 /// Nombre, detalle y botón para llamar (HU-07).
 class TarjetaPersona extends StatelessWidget {
   const TarjetaPersona(
-      {super.key, required this.nombre, this.telefono, required this.detalle});
+      {super.key,
+      required this.nombre,
+      this.telefono,
+      required this.detalle,
+      this.fotoUrl});
   final String nombre;
   final String? telefono;
   final String detalle;
+  final String? fotoUrl;
 
   @override
   Widget build(BuildContext context) {
     return ListTile(
       contentPadding: EdgeInsets.zero,
-      leading: const CircleAvatar(child: Icon(Icons.person)),
+      leading: AvatarUsuario(nombre: nombre, fotoUrl: fotoUrl, radio: 26),
       title: Text(nombre),
       subtitle: Text(telefono == null ? detalle : '$detalle\n$telefono'),
       isThreeLine: telefono != null,

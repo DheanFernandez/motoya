@@ -10,3 +10,7 @@ String mensajeError(Object e) {
   if (e is PostgrestException) return e.message;
   return e.toString();
 }
+
+/// Lee mi fila de `perfiles` (nombre, rol, teléfono, foto, contacto…).
+Future<Map<String, dynamic>> cargarMiPerfil() =>
+    supa.from('perfiles').select().eq('id', miId).single();
