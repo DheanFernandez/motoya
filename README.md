@@ -2,7 +2,15 @@
 
 App de mototaxis a demanda para Huamanga. Una sola app Android en Flutter con dos roles (pasajero y conductor), Supabase como backend y OpenStreetMap como mapa.
 
-Incluye las 11 HU de prioridad Alta (HU-01 a HU-10 y HU-12) y el historial de viajes (HU-13), que se abre con el ícono de reloj arriba a la derecha.
+Incluye las 11 HU de prioridad Alta (HU-01 a HU-10 y HU-12) y el historial de viajes (HU-13).
+
+**Menú lateral (ícono ☰ arriba a la izquierda), en pasajero y conductor:**
+- **Mi perfil:** foto (galería o cámara), nombre y, si eres conductor, placa. Celular y tipo de cuenta solo se ven.
+- **Historial de viajes** (HU-13).
+- **Seguridad** (solo pasajero): contacto de emergencia con botón para llamar, y números de emergencia (105, 106, 116).
+- **Cerrar sesión** (desactivado mientras hay un viaje en curso).
+
+El pasajero ve la foto del conductor que lo recoge, y el conductor ve la del pasajero.
 
 ## Guía rápida (unos 20 minutos)
 
@@ -14,6 +22,8 @@ Incluye las 11 HU de prioridad Alta (HU-01 a HU-10 y HU-12) y el historial de vi
 1. En el menú izquierdo abre **SQL Editor** y pulsa **New query**.
 2. Copia todo el contenido de [`supabase/motoya_schema.sql`](supabase/motoya_schema.sql), pégalo y pulsa **Run**. Debe decir *Success. No rows returned*.
    - Si Supabase avisa de "operaciones destructivas", confirma: el script borra y recrea solo las tablas de MotoYa. Se puede ejecutar de nuevo cuando quieras (borra los datos de prueba).
+   - El script ya incluye el perfil, el contacto de emergencia y el bucket `avatares` para las fotos.
+   - **¿Ya tenías la base creada y no quieres borrar los datos?** Ejecuta solo los archivos de [`supabase/migraciones/`](supabase/migraciones/) en orden (`001_…`, `002_…`). Se pueden repetir sin problema.
 
 ### 3. Desactivar la confirmación por correo
 **Authentication → Sign In / Providers → Email** y desactiva **Confirm email**. Guarda.
@@ -31,7 +41,7 @@ Incluye las 11 HU de prioridad Alta (HU-01 a HU-10 y HU-12) y el historial de vi
 ### 5. Ejecutar en el celular
 En la carpeta del proyecto (PowerShell):
 ```powershell
-flutter pub get
+flutter pub get        # también después de actualizar el código (se agregó image_picker)
 flutter run            # con el celular conectado por USB
 ```
 Para la APK de la demo:
@@ -66,6 +76,7 @@ select avg(seg_hasta_aceptar), avg(seg_espera_llegada), count(*), sum(comision)
 - **Ubicación del conductor:** se envía cada 7 s mientras está disponible o en un viaje, con la app abierta (sin segundo plano).
 - **Cancelar:** se agregó un botón para cancelar la búsqueda (es de la HU-16, pero ayuda en la demo).
 - **Comisión:** 5 % de la tarifa, guardada en `viajes.comision` al finalizar. El pago es fuera de la app.
+- **Fotos de perfil:** bucket público `avatares` de Supabase Storage, en `avatares/<id del usuario>/avatar.jpg`. Se reducen a 600 px y se comprimen antes de subir (límite 2 MB). Cada usuario solo puede escribir en su carpeta. Las URLs son públicas, pero no se pueden adivinar sin el id.
 - **Seguridad:** RLS activado. La app solo puede leer sus propios viajes y cambia los estados mediante funciones del servidor.
 
 ## Estructura
@@ -74,13 +85,16 @@ lib/
   config.dart                 claves de Supabase y tarifas
   main.dart                   inicio y control de sesión
   services/                   Supabase, GPS, Haversine y tarifa
-  widgets/                    mapa y componentes comunes
+  widgets/                    mapa, menú lateral, avatar y componentes comunes
   screens/login_screen.dart   HU-01
   screens/registro_screen.dart HU-01, HU-02
   screens/pasajero/           HU-04, 05, 07, 08, 09, 10
   screens/conductor/          HU-03, 06, 08
   screens/historial_screen.dart HU-13 (pasajero y conductor)
-supabase/motoya_schema.sql    tablas, asignación (HU-12), RLS y Realtime
+  screens/perfil_screen.dart  Mi perfil (datos y foto)
+  screens/seguridad_screen.dart contacto de emergencia (pasajero)
+supabase/motoya_schema.sql    tablas, asignación (HU-12), RLS, Realtime, perfil y fotos
+supabase/migraciones/         cambios para una base ya creada (sin borrar datos)
 ```
 
 ## Problemas comunes
@@ -88,4 +102,6 @@ supabase/motoya_schema.sql    tablas, asignación (HU-12), RLS y Realtime
 - **"Cuenta creada, pero falta desactivar Confirm email":** paso 3.
 - **"Email address is invalid":** cambia `kDominioCorreo` en `lib/config.dart` (por ejemplo a `motoya.com`).
 - **No llega la solicitud:** el conductor debe tener **Disponible** activo, el GPS encendido y estar a menos de 2 km.
+- **"No se pudo subir la foto":** falta ejecutar `supabase/migraciones/002_foto_perfil.sql` (crea el bucket `avatares`).
+- **"Could not find the function actualizar_perfil":** falta ejecutar `supabase/migraciones/001_perfil_contacto.sql`.
 - **El mapa sale gris:** revisa la conexión a internet del celular.

@@ -10,8 +10,8 @@ import '../../services/geo.dart';
 import '../../services/supa.dart';
 import '../../services/ubicacion.dart';
 import '../../widgets/comunes.dart';
-import '../historial_screen.dart';
 import '../../widgets/mapa.dart';
+import '../../widgets/menu_lateral.dart';
 
 /// Pantalla del conductor: HU-03 (disponibilidad), HU-06 (aceptar/rechazar),
 /// HU-08 (estados) y envío de ubicación para HU-09.
@@ -25,6 +25,7 @@ class ConductorHome extends StatefulWidget {
 
 class _ConductorHomeState extends State<ConductorHome> {
   final _mapa = MapController();
+  late Map<String, dynamic> _perfil = widget.perfil;
   Map<String, dynamic>? _datos; // fila de conductores
   bool _disponible = false;
   LatLng? _yo;
@@ -150,13 +151,37 @@ class _ConductorHomeState extends State<ConductorHome> {
     } catch (_) {}
   }
 
+  /// Al volver de Mi perfil: nombre, foto o placa pueden haber cambiado.
+  Future<void> _recargarPerfil() async {
+    try {
+      final res = await Future.wait([
+        cargarMiPerfil(),
+        supa.from('conductores').select().eq('id', miId).single(),
+      ]);
+      if (mounted) {
+        setState(() {
+          _perfil = res[0];
+          _datos = res[1];
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _cerrarSesion() async {
+    _timerUbicacion?.cancel();
+    try {
+      await supa.rpc('set_disponible', params: {'p_disponible': false});
+    } catch (_) {}
+    await supa.auth.signOut();
+  }
+
   Future<void> _cargarPasajero(String id) async {
     if (_pasajeros.containsKey(id)) return;
     _pasajeros[id] = {};
     try {
       final p = await supa
           .from('perfiles')
-          .select('nombre, telefono')
+          .select('nombre, telefono, foto_url')
           .eq('id', id)
           .single();
       if (mounted) setState(() => _pasajeros[id] = p);
@@ -271,27 +296,13 @@ class _ConductorHomeState extends State<ConductorHome> {
     return Scaffold(
       appBar: AppBar(
         title: Text('Conductor · ${_datos?['placa'] ?? ''}'),
-        actions: [
-          IconButton(
-            tooltip: 'Mis viajes',
-            icon: const Icon(Icons.history),
-            onPressed: () => Navigator.push(
-                context,
-                MaterialPageRoute(
-                    builder: (_) => const HistorialScreen(esConductor: true))),
-          ),
-          IconButton(
-            tooltip: 'Cerrar sesión',
-            icon: const Icon(Icons.logout),
-            onPressed: _viaje == null
-                ? () async {
-                    _timerUbicacion?.cancel();
-                    await supa.rpc('set_disponible', params: {'p_disponible': false});
-                    await supa.auth.signOut();
-                  }
-                : null,
-          ),
-        ],
+      ),
+      drawer: MenuLateral(
+        perfil: _perfil,
+        conductor: _datos,
+        onVolver: _recargarPerfil,
+        puedeCerrarSesion: _viaje == null,
+        onCerrarSesion: _cerrarSesion,
       ),
       body: Stack(children: [
         MapaBase(
@@ -317,7 +328,7 @@ class _ConductorHomeState extends State<ConductorHome> {
                 title: Text(_disponible ? 'Disponible' : 'No disponible',
                     style: const TextStyle(fontWeight: FontWeight.bold)),
                 subtitle: Text(
-                    '★ ${_promedio()} · ${widget.perfil['nombre']}'),
+                    '★ ${calificacion(_datos)} · ${_perfil['nombre']}'),
                 value: _disponible,
                 onChanged: _datos == null ? null : _cambiarDisponible,
               ),
@@ -413,6 +424,7 @@ class _ConductorHomeState extends State<ConductorHome> {
       TarjetaPersona(
         nombre: pasajero?['nombre'] as String? ?? 'Pasajero',
         telefono: pasajero?['telefono'] as String?,
+        fotoUrl: pasajero?['foto_url'] as String?,
         detalle: 'Cobrar ${soles(v['tarifa'] as num)}',
       ),
       if (boton != null)
@@ -425,11 +437,5 @@ class _ConductorHomeState extends State<ConductorHome> {
           ),
         ),
     ]);
-  }
-
-  String _promedio() {
-    final n = (_datos?['total_calificaciones'] as num?) ?? 0;
-    if (n == 0) return 'Nuevo';
-    return '${(_datos!['calificacion_promedio'] as num).toStringAsFixed(1)} ($n)';
   }
 }

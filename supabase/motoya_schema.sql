@@ -390,3 +390,69 @@ select u.id, upper(coalesce(u.raw_user_meta_data->>'placa', 'SIN-PLACA')),
  where u.raw_user_meta_data->>'rol' = 'conductor'
    and not exists (select 1 from public.conductores c where c.id = u.id)
 on conflict do nothing;
+
+-- =====================================================================
+-- Perfil: edición, contacto de emergencia y foto (igual que supabase/migraciones/)
+-- =====================================================================
+
+alter table public.perfiles
+  add column if not exists contacto_emergencia_nombre   text,
+  add column if not exists contacto_emergencia_telefono text;
+
+-- Editar mi perfil (nombre, contacto y placa si es conductor)
+create or replace function public.actualizar_perfil(
+  p_nombre text,
+  p_contacto_nombre text default null,
+  p_contacto_telefono text default null,
+  p_placa text default null
+) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if coalesce(trim(p_nombre), '') = '' then
+    raise exception 'El nombre no puede estar vacío';
+  end if;
+  update perfiles set nombre = trim(p_nombre),
+         contacto_emergencia_nombre = nullif(trim(p_contacto_nombre), ''),
+         contacto_emergencia_telefono = nullif(trim(p_contacto_telefono), '')
+   where id = auth.uid();
+  if p_placa is not null and trim(p_placa) <> '' then
+    update conductores set placa = upper(trim(p_placa)) where id = auth.uid();
+  end if;
+end $$;
+
+grant execute on function public.actualizar_perfil(text, text, text, text) to authenticated;
+
+-- 1) Columna para la URL de la foto
+alter table public.perfiles add column if not exists foto_url text;
+
+-- 2) Bucket público "avatares" (cualquiera puede ver las fotos por su URL)
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('avatares', 'avatares', true, 2097152, array['image/jpeg', 'image/png', 'image/webp'])
+on conflict (id) do update set public = true,
+  file_size_limit = excluded.file_size_limit,
+  allowed_mime_types = excluded.allowed_mime_types;
+
+-- 3) Cada usuario solo puede escribir en su carpeta: avatares/<su id>/...
+drop policy if exists avatares_select on storage.objects;
+drop policy if exists avatares_insert on storage.objects;
+drop policy if exists avatares_update on storage.objects;
+drop policy if exists avatares_delete on storage.objects;
+
+create policy avatares_select on storage.objects for select to authenticated
+  using (bucket_id = 'avatares');
+create policy avatares_insert on storage.objects for insert to authenticated
+  with check (bucket_id = 'avatares' and (storage.foldername(name))[1] = auth.uid()::text);
+create policy avatares_update on storage.objects for update to authenticated
+  using (bucket_id = 'avatares' and (storage.foldername(name))[1] = auth.uid()::text)
+  with check (bucket_id = 'avatares' and (storage.foldername(name))[1] = auth.uid()::text);
+create policy avatares_delete on storage.objects for delete to authenticated
+  using (bucket_id = 'avatares' and (storage.foldername(name))[1] = auth.uid()::text);
+
+-- 4) Guardar (o quitar, con null) la URL de mi foto
+create or replace function public.actualizar_foto(p_url text)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  update perfiles set foto_url = nullif(trim(p_url), '') where id = auth.uid();
+end $$;
+
+grant execute on function public.actualizar_foto(text) to authenticated;
