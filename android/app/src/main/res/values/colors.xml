@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Azul de fondo del logo de MotoYa -->
+    <color name="motoya_fondo">#1B2940</color>
+</resources>
