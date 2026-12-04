@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../services/supa.dart';
+import '../widgets/logo.dart';
 import 'login_screen.dart';
 
 /// HU-01 (pasajero) y HU-02 (conductor con placa y autorización municipal).
@@ -30,11 +31,16 @@ class _RegistroScreenState extends State<RegistroScreen> {
     final navigator = Navigator.of(context);
     try {
       final celular = _celular.text.trim();
-      final existe =
-          await supa.rpc('telefono_existe', params: {'p_telefono': celular});
+      final existe = await supa.rpc(
+        'telefono_existe',
+        params: {'p_telefono': celular},
+      );
       if (existe == true) {
-        messenger.showSnackBar(const SnackBar(
-            content: Text('Ese celular ya está registrado. Inicia sesión.')));
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text('Ese celular ya está registrado. Inicia sesión.'),
+          ),
+        );
         return;
       }
       final res = await supa.auth.signUp(
@@ -49,9 +55,13 @@ class _RegistroScreenState extends State<RegistroScreen> {
         },
       );
       if (res.session == null) {
-        messenger.showSnackBar(const SnackBar(
+        messenger.showSnackBar(
+          const SnackBar(
             content: Text(
-                'Cuenta creada, pero falta desactivar "Confirm email" en Supabase.')));
+              'Cuenta creada, pero falta desactivar "Confirm email" en Supabase.',
+            ),
+          ),
+        );
         return;
       }
       navigator.popUntil((r) => r.isFirst);
@@ -81,16 +91,20 @@ class _RegistroScreenState extends State<RegistroScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                const LogoMotoYa(alto: 90),
+                const SizedBox(height: 20),
                 SegmentedButton<String>(
                   segments: const [
                     ButtonSegment(
-                        value: 'pasajero',
-                        label: Text('Pasajero'),
-                        icon: Icon(Icons.person)),
+                      value: 'pasajero',
+                      label: Text('Pasajero'),
+                      icon: Icon(Icons.person),
+                    ),
                     ButtonSegment(
-                        value: 'conductor',
-                        label: Text('Conductor'),
-                        icon: Icon(Icons.two_wheeler)),
+                      value: 'conductor',
+                      label: Text('Conductor'),
+                      icon: Icon(Icons.two_wheeler),
+                    ),
                   ],
                   selected: {_rol},
                   onSelectionChanged: (s) => setState(() => _rol = s.first),
@@ -99,7 +113,9 @@ class _RegistroScreenState extends State<RegistroScreen> {
                 TextFormField(
                   controller: _nombre,
                   textCapitalization: TextCapitalization.words,
-                  decoration: const InputDecoration(labelText: 'Nombre completo'),
+                  decoration: const InputDecoration(
+                    labelText: 'Nombre completo',
+                  ),
                   validator: (v) => _requerido(v, 'El nombre'),
                 ),
                 const SizedBox(height: 12),
@@ -122,15 +138,17 @@ class _RegistroScreenState extends State<RegistroScreen> {
                   TextFormField(
                     controller: _placa,
                     textCapitalization: TextCapitalization.characters,
-                    decoration:
-                        const InputDecoration(labelText: 'Placa del mototaxi'),
+                    decoration: const InputDecoration(
+                      labelText: 'Placa del mototaxi',
+                    ),
                     validator: (v) => _requerido(v, 'La placa'),
                   ),
                   const SizedBox(height: 12),
                   TextFormField(
                     controller: _autorizacion,
                     decoration: const InputDecoration(
-                        labelText: 'N.° de autorización municipal'),
+                      labelText: 'N.° de autorización municipal',
+                    ),
                     validator: (v) => _requerido(v, 'La autorización'),
                   ),
                 ],

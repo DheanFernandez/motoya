@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 
 import '../config.dart';
 import '../services/supa.dart';
+import '../widgets/logo.dart';
 import 'registro_screen.dart';
 
-String correoDesdeCelular(String celular) => '${celular.trim()}@$kDominioCorreo';
+String correoDesdeCelular(String celular) =>
+    '${celular.trim()}@$kDominioCorreo';
 
 /// HU-01: inicio de sesión con celular y contraseña.
 class LoginScreen extends StatefulWidget {
@@ -25,7 +27,9 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() => _cargando = true);
     try {
       await supa.auth.signInWithPassword(
-          email: correoDesdeCelular(_celular.text), password: _clave.text);
+        email: correoDesdeCelular(_celular.text),
+        password: _clave.text,
+      );
     } catch (e) {
       if (!mounted) return;
       final msg = mensajeError(e).contains('Invalid login')
@@ -49,20 +53,22 @@ class _LoginScreenState extends State<LoginScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Icon(Icons.two_wheeler, size: 80, color: Colors.amber),
-                  const Text('MotoYa',
-                      textAlign: TextAlign.center,
-                      style:
-                          TextStyle(fontSize: 36, fontWeight: FontWeight.bold)),
-                  const Text('Tu mototaxi en Huamanga',
-                      textAlign: TextAlign.center),
+                  const LogoMotoYa(alto: 150),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Tu mototaxi en Huamanga',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 16),
+                  ),
                   const SizedBox(height: 32),
                   TextFormField(
                     controller: _celular,
                     keyboardType: TextInputType.phone,
                     maxLength: 9,
                     decoration: const InputDecoration(
-                        labelText: 'Celular', prefixIcon: Icon(Icons.phone)),
+                      labelText: 'Celular',
+                      prefixIcon: Icon(Icons.phone),
+                    ),
                     validator: validarCelular,
                   ),
                   const SizedBox(height: 8),
@@ -70,7 +76,9 @@ class _LoginScreenState extends State<LoginScreen> {
                     controller: _clave,
                     obscureText: true,
                     decoration: const InputDecoration(
-                        labelText: 'Contraseña', prefixIcon: Icon(Icons.lock)),
+                      labelText: 'Contraseña',
+                      prefixIcon: Icon(Icons.lock),
+                    ),
                     validator: (v) =>
                         (v ?? '').length < 6 ? 'Mínimo 6 caracteres' : null,
                   ),
@@ -83,16 +91,17 @@ class _LoginScreenState extends State<LoginScreen> {
                           ? const SizedBox(
                               height: 20,
                               width: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2))
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
                           : const Text('Ingresar'),
                     ),
                   ),
                   const SizedBox(height: 12),
                   TextButton(
                     onPressed: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                            builder: (_) => const RegistroScreen())),
+                      context,
+                      MaterialPageRoute(builder: (_) => const RegistroScreen()),
+                    ),
                     child: const Text('¿No tienes cuenta? Regístrate'),
                   ),
                 ],
